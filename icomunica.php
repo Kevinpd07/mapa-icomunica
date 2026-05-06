@@ -120,6 +120,51 @@
             border: 1px solid rgba(255, 255, 255, 0.15);
             backdrop-filter: blur(5px);
         }
+
+        .globe-container:-webkit-full-screen {
+            width: 100vw !important;
+            height: 100vh !important;
+            border-radius: 0;
+        }
+
+        .globe-container:-moz-full-screen {
+            width: 100vw !important;
+            height: 100vh !important;
+            border-radius: 0;
+        }
+
+        .globe-container:-ms-full-screen {
+            width: 100vw !important;
+            height: 100vh !important;
+            border-radius: 0;
+        }
+
+        .globe-container:fullscreen {
+            width: 100vw !important;
+            height: 100vh !important;
+            border-radius: 0;
+        }
+
+        .globe-background {
+            background-image: url('textures/starfield_bg_1024.jpg');
+            opacity: 0.4;
+            filter: blur(0.5px);
+        }
+
+        .space-background {
+            background-image: url('textures/starfield_bg_1024.jpg');
+            opacity: 0.9;
+        }
+
+        @media (max-width: 768px) {
+            .globe-background {
+                background-image: url('textures/starfield_bg_512.jpg');
+            }
+
+            .space-background {
+                background-image: url('textures/starfield_bg_512.jpg');
+            }
+        }
     </style>
     <script>
         tailwind.config = {
@@ -164,8 +209,11 @@
         <div class="main-content flex flex-col gap-5">
             <!-- Fila 1: Globo -->
             <div class="content-row flex w-full">
-                <div class="globe-container relative rounded-2xl overflow-hidden bg-[rgba(0,10,30,0.2)] h-[70vh] min-h-[500px] w-full">
-                    <div id="globe" class="absolute top-0 left-0 w-full h-full"></div>
+                <div class="globe-container relative rounded-2xl overflow-hidden h-[70vh] min-h-[500px] w-full">
+                    <div id="globe" class="absolute top-0 left-0 w-full h-full" style="background: linear-gradient(rgba(0,10,30,0.8), rgba(0,10,30,0.8)), url('textures/starfield_bg_1024.jpg') center/cover;"></div>
+                    <button id="fullscreen-btn" class="absolute top-3 right-3 z-30 bg-[rgba(0,20,40,0.8)] hover:bg-[rgba(0,30,60,0.9)] text-white p-2 rounded-lg transition-all border border-[rgba(100,200,255,0.3)] backdrop-blur-sm">
+                        <i class="fas fa-expand"></i>
+                    </button>
                 </div>
             </div>
 
@@ -279,22 +327,37 @@
     <script>
         // Variables globales
         let scene, camera, renderer, controls;
-        let globe, heatPoints = [];
+        let globe, heatPoints = [], pointGeometry, pointMaterial;
         let currentData = [];
         let autoRotate = true;
         let showHeat = true;
         let refreshInterval;
         let globeContainer;
+        let isLowMemory, isMobile;
 
         // Inicializar la escena Three.js
         function init() {
             // Obtener el contenedor del globo
             globeContainer = document.querySelector('.globe-container');
 
+            // Detectar si es un dispositivo con recursos limitados
+            isLowMemory = navigator.deviceMemory && navigator.deviceMemory <= 2;
+            isMobile = /Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+            const segmentCount = (isLowMemory || isMobile) ? 20 : 32;
+
+            // Configurar fondo estrellado según capacidad del dispositivo
+            const globeBg = document.getElementById('globe-bg');
+            if (globeBg) {
+                if (isLowMemory || isMobile) {
+                    globeBg.style.backgroundImage = 'url("textures/starfield_bg_512.jpg")';
+                } else {
+                    globeBg.style.backgroundImage = 'url("textures/starfield_bg_1024.jpg")';
+                }
+            }
+
             // Crear la escena
             scene = new THREE.Scene();
-            scene.background = new THREE.Color(0x0c1445);
-            scene.fog = new THREE.Fog(0x0c1445, 10, 30);
+            // scene.background = new THREE.Color(0x0c1445); // Comentado para ver el fondo estrellado
 
             // Crear la cámara
             camera = new THREE.PerspectiveCamera(
@@ -305,16 +368,19 @@
             );
             camera.position.z = 25;
 
-            // Crear el renderizador
+            // Crear el renderizador (optimizado para bajo consumo)
             renderer = new THREE.WebGLRenderer({
-                antialias: true,
-                alpha: true
+                antialias: false,
+                alpha: true,
+                powerPreference: "low-power"
             });
 
-            // Ajustar tamaño al contenedor
+            // Ajustar tamaño al contenedor (limitado para ahorrar memoria)
             renderer.setSize(globeContainer.clientWidth, globeContainer.clientHeight);
-            renderer.setPixelRatio(window.devicePixelRatio);
-            document.getElementById('globe').appendChild(renderer.domElement);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+            const canvas = renderer.domElement;
+            canvas.style.zIndex = '1';
+            document.getElementById('globe').appendChild(canvas);
 
             // Añadir controles de órbita
             controls = new THREE.OrbitControls(camera, renderer.domElement);
@@ -323,17 +389,13 @@
             controls.autoRotate = autoRotate;
             controls.autoRotateSpeed = 1;
 
-            // Añadir iluminación
-            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            // Añadir iluminación (más brillante para mejor visibilidad)
+            const ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
             scene.add(ambientLight);
-
-            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 1.0);
             directionalLight.position.set(5, 3, 5);
             scene.add(directionalLight);
-
-            const pointLight = new THREE.PointLight(0x64c8ff, 1, 50);
-            pointLight.position.set(5, 5, 5);
-            scene.add(pointLight);
 
             // Crear la esfera (globo terráqueo)
             createGlobe();
@@ -356,35 +418,45 @@
 
         // Crear el globo terráqueo
         function createGlobe() {
-            // Crear la geometría de la esfera
-            const geometry = new THREE.SphereGeometry(10, 64, 64);
+            // Seleccionar resolución según capacidad (variables ya detectadas en init)
+            let texSize, segments;
+            if (isLowMemory || isMobile) {
+                texSize = '512';
+                segments = 20;
+            } else {
+                texSize = '1024';
+                segments = 32;
+            }
 
-            // Cargar textura de la Tierra
+            // Crear la geometría de la esfera (simplificada para ahorrar memoria)
+            const geometry = new THREE.SphereGeometry(10, segments, segments);
+
+            // Cargar texturas locales
             const textureLoader = new THREE.TextureLoader();
-            const texture = textureLoader.load('https://raw.githubusercontent.com/mrdoob/three.js/master/examples/textures/planets/earth_atmos_2048.jpg');
-            const bumpMap = textureLoader.load('https://raw.githubusercontent.com/mrdoob/three.js/master/examples/textures/planets/earth_normal_2048.jpg');
-            const specularMap = textureLoader.load('https://raw.githubusercontent.com/mrdoob/three.js/master/examples/textures/planets/earth_specular_2048.jpg');
+            const texture = textureLoader.load(`textures/earth_atmos_${texSize}.jpg`, 
+                undefined, 
+                undefined,
+                (err) => console.log('Error loading earth texture:', err)
+            );
+            const bumpMap = textureLoader.load(`textures/earth_normal_${texSize}.jpg`);
 
-            // Crear material
-            const material = new THREE.MeshPhongMaterial({
+            // Crear la esfera con color de fallback (el color se verá mientras carga la textura)
+            const sphereMaterial = new THREE.MeshPhongMaterial({
+                color: 0x2a5dbf,
                 map: texture,
                 bumpMap: bumpMap,
                 bumpScale: 0.05,
-                specularMap: specularMap,
-                specular: new THREE.Color(0x333333),
-                shininess: 5
+                shininess: 30
             });
-
-            // Crear la esfera
-            globe = new THREE.Mesh(geometry, material);
+            globe = new THREE.Mesh(geometry, sphereMaterial);
             scene.add(globe);
 
-            // Añadir nubes
-            const cloudsGeometry = new THREE.SphereGeometry(10.05, 64, 64);
+            // Nubes
+            const cloudsGeometry = new THREE.SphereGeometry(10.05, segments, segments);
             const cloudsMaterial = new THREE.MeshPhongMaterial({
-                map: textureLoader.load('https://raw.githubusercontent.com/mrdoob/three.js/master/examples/textures/planets/earth_clouds_1024.png'),
+                map: textureLoader.load(`textures/earth_clouds_${texSize}.png`),
                 transparent: true,
-                opacity: 0.4
+                opacity: 0.5
             });
 
             const clouds = new THREE.Mesh(cloudsGeometry, cloudsMaterial);
@@ -394,64 +466,81 @@
         // Crear estrellas de fondo
         function createStars() {
             const starsContainer = document.getElementById('stars');
-            for (let i = 0; i < 200; i++) {
+            for (let i = 0; i < 50; i++) {
                 const star = document.createElement('div');
                 star.classList.add('star');
-                star.style.width = `${Math.random() * 3}px`;
+                star.style.width = `${Math.random() * 2}px`;
                 star.style.height = star.style.width;
                 star.style.left = `${Math.random() * 100}%`;
                 star.style.top = `${Math.random() * 100}%`;
-                star.style.setProperty('--duration', `${Math.random() * 5 + 3}s`);
-                star.style.setProperty('--delay', `${Math.random() * 5}s`);
+                star.style.setProperty('--duration', `${Math.random() * 3 + 2}s`);
+                star.style.setProperty('--delay', `${Math.random() * 2}s`);
                 starsContainer.appendChild(star);
             }
         }
 
         // Actualizar el mapa con nuevos datos
         function updateMap(data) {
-            // Eliminar puntos antiguos
-            heatPoints.forEach(point => scene.remove(point));
+            // Eliminar conexiones antiguas
+            heatPoints.forEach(line => {
+                line.geometry.dispose();
+                line.material.dispose();
+                scene.remove(line);
+            });
             heatPoints = [];
 
             // Filtrar puntos con coordenadas válidas (excluir (0,0))
             const filteredData = data.filter(item => item.lat !== 0 && item.lon !== 0);
 
-            // Crear nuevos puntos
-            filteredData.forEach(item => {
+            // Ordenar por conexiones (de más a menos)
+            const sortedData = [...filteredData].sort((a, b) => b.connections - a.connections);
+
+            // Limitar cantidad de conexiones para ahorrar recursos
+            const maxConnections = 50;
+            const limitedData = sortedData.slice(0, maxConnections);
+
+            // Coordenadas de Cuba (Presidencia) - destino de todas las conexiones
+            const radius = 10.1;
+            const cubaLat = 23.11 * Math.PI / 180;
+            const cubaLon = -82.37 * Math.PI / 180;
+            const destX = (radius + 0.5) * Math.cos(cubaLat) * Math.cos(cubaLon);
+            const destY = (radius + 0.5) * Math.sin(cubaLat);
+            const destZ = (radius + 0.5) * Math.cos(cubaLat) * Math.sin(cubaLon);
+
+            // Crear conexiones animadas hacia Cuba
+            limitedData.forEach(item => {
                 // Convertir lat/lon a coordenadas 3D
                 const lat = item.lat * Math.PI / 180;
                 const lon = -item.lon * Math.PI / 180;
-                const radius = 10.1;
 
                 // Calcular posición en la esfera
                 const x = radius * Math.cos(lat) * Math.cos(lon);
                 const y = radius * Math.sin(lat);
                 const z = radius * Math.cos(lat) * Math.sin(lon);
 
-                // Crear geometría del punto
-                const pointSize = Math.min(0.1 + item.connections * 0.05, 0.5);
-                const geometry = new THREE.SphereGeometry(pointSize, 16, 16);
-
-                // Asignar color basado en conexiones
+                // Color basado en nivel de actividad
                 let color;
-                if (item.connections === 1) color = new THREE.Color(0x4287f5);
-                else if (item.connections <= 3) color = new THREE.Color(0x42f5ef);
-                else if (item.connections <= 6) color = new THREE.Color(0x42f56e);
-                else color = new THREE.Color(0xf54242);
+                if (item.connections <= 3) color = 0x00ff00; // Verde - bajo uso
+                else if (item.connections <= 10) color = 0xffff00; // Amarillo - medio uso
+                else color = 0xff0000; // Rojo - alto uso
 
+                // Crear línea curva desde origen hacia Cuba
+                const curve = new THREE.QuadraticBezierCurve3(
+                    new THREE.Vector3(x, y, z),
+                    new THREE.Vector3((x + destX) / 2, (y + destY) / 2 + 2, (z + destZ) / 2),
+                    new THREE.Vector3(destX, destY, destZ)
+                );
+
+                const geometry = new THREE.TubeGeometry(curve, 20, 0.02, 8, false);
                 const material = new THREE.MeshBasicMaterial({
                     color: color,
                     transparent: true,
-                    opacity: showHeat ? 0.8 : 0
+                    opacity: showHeat ? 0.7 : 0
                 });
 
-                // Crear el punto
-                const point = new THREE.Mesh(geometry, material);
-                point.position.set(x, y, z);
-
-                // Añadir a la escena y a la lista
-                scene.add(point);
-                heatPoints.push(point);
+                const line = new THREE.Mesh(geometry, material);
+                scene.add(line);
+                heatPoints.push(line);
             });
         }
 
@@ -594,6 +683,29 @@
             // Botón de actualización
             document.getElementById('refresh-btn').addEventListener('click', () => {
                 fetchData();
+            });
+
+            // Botón de pantalla completa
+            const fullscreenBtn = document.getElementById('fullscreen-btn');
+            fullscreenBtn.addEventListener('click', () => {
+                if (!document.fullscreenElement) {
+                    globeContainer.requestFullscreen().then(() => {
+                        onWindowResize();
+                    }).catch(err => console.log('Fullscreen error:', err));
+                    fullscreenBtn.innerHTML = '<i class="fas fa-compress"></i>';
+                } else {
+                    document.exitFullscreen().then(() => {
+                        onWindowResize();
+                    });
+                    fullscreenBtn.innerHTML = '<i class="fas fa-expand"></i>';
+                }
+            });
+
+            // Salir de fullscreen con ESC
+            document.addEventListener('fullscreenchange', () => {
+                if (!document.fullscreenElement) {
+                    fullscreenBtn.innerHTML = '<i class="fas fa-expand"></i>';
+                }
             });
         }
 
