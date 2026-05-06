@@ -327,7 +327,8 @@
     <script>
         // Variables globales
         let scene, camera, renderer, controls;
-        let globe, heatPoints = [], pointGeometry, pointMaterial;
+        let globe, heatPoints = [],
+            pointGeometry, pointMaterial;
         let currentData = [];
         let autoRotate = true;
         let showHeat = true;
@@ -392,7 +393,7 @@
             // Añadir iluminación (más brillante para mejor visibilidad)
             const ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
             scene.add(ambientLight);
-            
+
             const directionalLight = new THREE.DirectionalLight(0xffffff, 1.0);
             directionalLight.position.set(5, 3, 5);
             scene.add(directionalLight);
@@ -433,8 +434,8 @@
 
             // Cargar texturas locales
             const textureLoader = new THREE.TextureLoader();
-            const texture = textureLoader.load(`textures/earth_atmos_${texSize}.jpg`, 
-                undefined, 
+            const texture = textureLoader.load(`textures/earth_atmos_${texSize}.jpg`,
+                undefined,
                 undefined,
                 (err) => console.log('Error loading earth texture:', err)
             );
@@ -481,66 +482,61 @@
 
         // Actualizar el mapa con nuevos datos
         function updateMap(data) {
-            // Eliminar conexiones antiguas
-            heatPoints.forEach(line => {
-                line.geometry.dispose();
-                line.material.dispose();
-                scene.remove(line);
+            // Eliminar puntos antiguos
+            heatPoints.forEach(point => {
+                point.geometry.dispose();
+                point.material.dispose();
+                scene.remove(point);
             });
             heatPoints = [];
 
             // Filtrar puntos con coordenadas válidas (excluir (0,0))
             const filteredData = data.filter(item => item.lat !== 0 && item.lon !== 0);
 
-            // Ordenar por conexiones (de más a menos)
-            const sortedData = [...filteredData].sort((a, b) => b.connections - a.connections);
-
-            // Limitar cantidad de conexiones para ahorrar recursos
-            const maxConnections = 50;
-            const limitedData = sortedData.slice(0, maxConnections);
-
-            // Coordenadas de Cuba (Presidencia) - destino de todas las conexiones
-            const radius = 10.1;
-            const cubaLat = 23.11 * Math.PI / 180;
-            const cubaLon = -82.37 * Math.PI / 180;
-            const destX = (radius + 0.5) * Math.cos(cubaLat) * Math.cos(cubaLon);
-            const destY = (radius + 0.5) * Math.sin(cubaLat);
-            const destZ = (radius + 0.5) * Math.cos(cubaLat) * Math.sin(cubaLon);
-
-            // Crear conexiones animadas hacia Cuba
-            limitedData.forEach(item => {
+            // Crear puntos animados en cada ubicación
+            filteredData.forEach(item => {
                 // Convertir lat/lon a coordenadas 3D
                 const lat = item.lat * Math.PI / 180;
                 const lon = -item.lon * Math.PI / 180;
+                const globeRadius = 10;
 
                 // Calcular posición en la esfera
-                const x = radius * Math.cos(lat) * Math.cos(lon);
-                const y = radius * Math.sin(lat);
-                const z = radius * Math.cos(lat) * Math.sin(lon);
+                const x = globeRadius * Math.cos(lat) * Math.cos(lon);
+                const y = globeRadius * Math.sin(lat);
+                const z = globeRadius * Math.cos(lat) * Math.sin(lon);
 
                 // Color basado en nivel de actividad
                 let color;
-                if (item.connections <= 3) color = 0x00ff00; // Verde - bajo uso
-                else if (item.connections <= 10) color = 0xffff00; // Amarillo - medio uso
-                else color = 0xff0000; // Rojo - alto uso
+                if (item.connections <= 3) {
+                    color = 0x00ff00; // Verde - bajo uso
+                } else if (item.connections <= 10) {
+                    color = 0xffff00; // Amarillo - medio uso
+                } else {
+                    color = 0xff0000; // Rojo - alto uso
+                }
 
-                // Crear línea curva desde origen hacia Cuba
-                const curve = new THREE.QuadraticBezierCurve3(
-                    new THREE.Vector3(x, y, z),
-                    new THREE.Vector3((x + destX) / 2, (y + destY) / 2 + 2, (z + destZ) / 2),
-                    new THREE.Vector3(destX, destY, destZ)
-                );
+                // Tamaño del punto basado en conexiones
+                const size = Math.min(0.1 + item.connections * 0.02, 0.5);
 
-                const geometry = new THREE.TubeGeometry(curve, 20, 0.02, 8, false);
+                // Crear punto brillante
+                const geometry = new THREE.SphereGeometry(size, 12, 12);
                 const material = new THREE.MeshBasicMaterial({
                     color: color,
+                    emissive: color,
+                    emissiveIntensity: 0.8,
                     transparent: true,
-                    opacity: showHeat ? 0.7 : 0
+                    opacity: 0.9
                 });
 
-                const line = new THREE.Mesh(geometry, material);
-                scene.add(line);
-                heatPoints.push(line);
+                const point = new THREE.Mesh(geometry, material);
+                point.position.set(x, y, z);
+                point.userData = {
+                    baseIntensity: 0.8,
+                    pulseSpeed: 0.5 + Math.random() * 0.5
+                };
+
+                scene.add(point);
+                heatPoints.push(point);
             });
         }
 
@@ -732,6 +728,16 @@
         function animate() {
             requestAnimationFrame(animate);
             controls.update();
+
+            // Animar puntos con efecto de pulso
+            const time = Date.now() * 0.001;
+            heatPoints.forEach((point, index) => {
+                const speed = point.userData.pulseSpeed;
+                // Efecto de pulso suave
+                point.material.emissiveIntensity = point.userData.baseIntensity + Math.sin(time * speed + index) * 0.3;
+                point.material.opacity = 0.7 + Math.sin(time * speed * 0.5 + index) * 0.2;
+            });
+
             renderer.render(scene, camera);
         }
 
